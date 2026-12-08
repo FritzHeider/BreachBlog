@@ -50,7 +50,7 @@ def _with_retries(label: str, fn, max_attempts: int = GENERATE_MAX_ATTEMPTS):
     raise last_error
 
 def generate_hero_image(hero_concept: str, slug: str, api_key: str) -> str | None:
-    """Generate a hero image using gemini-2.5-flash-image and save to static/images/. Returns relative path or None."""
+    """Generate a hero image using gemini-3.1-flash-image/gemini-2.5-flash-image and save to static/images/."""
     output_dir = "static/images"
     os.makedirs(output_dir, exist_ok=True)
     image_path = os.path.join(output_dir, f"{slug}.png")
@@ -65,25 +65,27 @@ def generate_hero_image(hero_concept: str, slug: str, api_key: str) -> str | Non
     try:
         client = genai.Client(
             api_key=api_key,
-            http_options={'timeout': 300000.0}
+            http_options={'timeout': 180000.0}
         )
-        response = client.models.generate_content(
-            model='gemini-2.5-flash-image',
-            contents=prompt,
-        )
-        image_bytes = None
-        for part in response.candidates[0].content.parts:
-            if part.inline_data:
-                image_bytes = part.inline_data.data
-                break
-        if image_bytes:
-            with open(image_path, "wb") as f:
-                f.write(image_bytes)
-            print(f"Hero image saved to {image_path}")
-            return f"/images/{slug}.png"
-        else:
-            print("Warning: No inline image data in gemini-2.5-flash-image response")
-            return None
+        for img_model in ['gemini-3.1-flash-image', 'gemini-2.5-flash-image']:
+            try:
+                response = client.models.generate_content(
+                    model=img_model,
+                    contents=prompt,
+                )
+                image_bytes = None
+                for part in response.candidates[0].content.parts:
+                    if part.inline_data:
+                        image_bytes = part.inline_data.data
+                        break
+                if image_bytes:
+                    with open(image_path, "wb") as f:
+                        f.write(image_bytes)
+                    print(f"Hero image saved to {image_path}")
+                    return f"/images/{slug}.png"
+            except Exception as e:
+                print(f"Hero image attempt with {img_model} failed: {e}")
+        return None
     except Exception as e:
         print(f"Warning: Image generation failed: {e}")
         return None
@@ -93,7 +95,7 @@ def generate_educational_images(educational_images: list, slug: str, api_key: st
     Returns a dict mapping placeholder string -> (relative_path, alt_text, caption)."""
     output_dir = "static/images"
     os.makedirs(output_dir, exist_ok=True)
-    client = genai.Client(api_key=api_key, http_options={'timeout': 300000.0})
+    client = genai.Client(api_key=api_key, http_options={'timeout': 180000.0})
     results = {}
     for img in educational_images:
         placeholder = img.get("placeholder", "")
@@ -102,7 +104,6 @@ def generate_educational_images(educational_images: list, slug: str, api_key: st
         alt_text = img.get("alt_text", "")
         if not placeholder or not concept:
             continue
-        # Derive a filename from the placeholder, e.g. "[Visual Graphic 1]" -> slug-visual-1.png
         num = re.sub(r'[^0-9]', '', placeholder) or "x"
         filename = f"{slug}-visual-{num}.png"
         image_path = os.path.join(output_dir, filename)
@@ -112,26 +113,26 @@ def generate_educational_images(educational_images: list, slug: str, api_key: st
             "Dark background with blue and red data-visualization accents. "
             "Clean, readable labels. No watermarks or logos. 16:9 format."
         )
-        try:
-            response = client.models.generate_content(
-                model='gemini-2.5-flash-image',
-                contents=prompt,
-            )
-            image_bytes = None
-            for part in response.candidates[0].content.parts:
-                if part.inline_data:
-                    image_bytes = part.inline_data.data
+        for img_model in ['gemini-3.1-flash-image', 'gemini-2.5-flash-image']:
+            try:
+                response = client.models.generate_content(
+                    model=img_model,
+                    contents=prompt,
+                )
+                image_bytes = None
+                for part in response.candidates[0].content.parts:
+                    if part.inline_data:
+                        image_bytes = part.inline_data.data
+                        break
+                if image_bytes:
+                    with open(image_path, "wb") as f:
+                        f.write(image_bytes)
+                    relative = f"/images/{filename}"
+                    results[placeholder] = (relative, alt_text, caption)
+                    print(f"Educational image saved: {image_path}")
                     break
-            if image_bytes:
-                with open(image_path, "wb") as f:
-                    f.write(image_bytes)
-                relative = f"/images/{filename}"
-                results[placeholder] = (relative, alt_text, caption)
-                print(f"Educational image saved: {image_path}")
-            else:
-                print(f"Warning: No inline image data for {placeholder}")
-        except Exception as e:
-            print(f"Warning: Educational image generation failed for {placeholder}: {e}")
+            except Exception as e:
+                print(f"Diagram attempt with {img_model} for {placeholder} failed: {e}")
     return results
 
 def fetch_grounding_context(topic: str, api_key: str) -> str:
@@ -181,7 +182,8 @@ def generate_content(topic: str, model: str = 'gemini-3.8-flash') -> dict:
 {USER_PROMPT_TEMPLATE.format(topic=topic)}
 {facts_block}
 """
-        response = client.models.generate_content(
+        chunks = []
+        for chunk in client.models.generate_content_stream(
             model=target_model,
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -189,35 +191,39 @@ def generate_content(topic: str, model: str = 'gemini-3.8-flash') -> dict:
                 response_mime_type="application/json",
                 response_schema=ContentPack,
                 safety_settings=CYBER_SAFETY_SETTINGS,
+                max_output_tokens=16384,
                 temperature=0.7,
             ),
-        )
-        if getattr(response, 'parsed', None) is not None:
-            validated_data = response.parsed
-        elif getattr(response, 'text', None):
-            validated_data = ContentPack.model_validate_json(response.text)
-        elif response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
-            text_to_parse = None
-            for part in response.candidates[0].content.parts:
-                if getattr(part, 'text', None):
-                    text_to_parse = part.text
-                    break
-            if text_to_parse:
-                validated_data = ContentPack.model_validate_json(text_to_parse)
-            else:
-                raise ValueError("No text found in candidate parts")
-        else:
-            raise ValueError(f"Empty or blocked Gemini response: {response}")
+        ):
+            if chunk.text:
+                chunks.append(chunk.text)
 
+        full_text = "".join(chunks)
+        if not full_text.strip():
+            raise ValueError("Empty response stream from Gemini")
+
+        validated_data = ContentPack.model_validate_json(full_text)
         if isinstance(validated_data, ContentPack):
             validated_dict = validated_data.model_dump()
         else:
             validated_dict = validated_data
 
         article_content = validated_dict.get("article", {}).get("content", "")
+        # Normalize any accidental literal \n escapes and ensure standalone visual tags
+        if "\\n\\n" in article_content:
+            article_content = article_content.replace("\\n\\n", "\n\n")
+            article_content = re.sub(r"\\n(?=[#>*`\-\d\[A-Z])", "\n", article_content)
+        article_content = re.sub(r"\s*(\[Visual Graphic \d+(?::[^\]]*)?\])\s*", r"\n\n\1\n\n", article_content)
+        article_content = re.sub(r"\n{3,}", "\n\n", article_content).strip()
+        validated_dict["article"]["content"] = article_content
+
         word_count = len(article_content.split())
         if word_count < 800:
-            print(f"Warning: Generated article is short ({word_count} words). Check content quality.")
+            raise ValueError(f"Generated article too short ({word_count} words); retrying")
+        if article_content.count("```") % 2 != 0:
+            raise ValueError("Generated article has unclosed code fence; retrying")
+        if not re.search(r"[.!?`\"'*)\]]$", article_content.strip()):
+            raise ValueError("Generated article appears truncated; retrying")
         return validated_dict
 
     # Each model gets several attempts with backoff before we fall back to the next one.
@@ -323,7 +329,7 @@ def slugify(text: str) -> str:
     text = re.sub(r'[^a-z0-9]+', '-', text)
     return text.strip('-')
 
-def publish(topic: str, model: str = 'gemini-3.1-pro-preview', dry_run: bool = False, skip_image: bool = False):
+def publish(topic: str, model: str = 'gemini-3.8-flash', dry_run: bool = False, skip_image: bool = False):
     api_key = os.getenv("GEMINI_API_KEY")
     data = generate_content(topic, model=model)
 
@@ -454,8 +460,37 @@ def publish_to_nextjs(data: dict, slug: str, image_relative_path: str | None = N
     description = seo.get("meta_description", "")
     
     raw_content = article.get("content", "")
+    # Normalize internal links and enrich bare visual placeholders with SEO alt text
+    raw_content = re.sub(r"https?://(?:www\.)?breachmodal\.com(/[^)\s\"']*)", r"\1", raw_content)
+    raw_content = re.sub(r"https?://(?:www\.)?breachmodal\.com\b", "/", raw_content)
+    if edu_image_map:
+        for placeholder, (_rel, alt_text, _cap) in edu_image_map.items():
+            if alt_text and placeholder in raw_content and f"{placeholder[:-1]}:" not in raw_content:
+                num = re.sub(r"[^0-9]", "", placeholder) or "1"
+                clean_alt = alt_text.replace("[", "").replace("]", "").strip()
+                raw_content = raw_content.replace(placeholder, f"[Visual Graphic {num}: {clean_alt}]")
     body_content = translate_markdown_to_nextjs_body(raw_content)
-    
+
+    # Ensure contextual internal links to BreachModal pages and recent advisories
+    if not re.search(r"\]\(/blog/[^)]+\)", body_content):
+        existing_slugs = [
+            f[:-3]
+            for f in sorted(os.listdir("content/posts"), reverse=True)
+            if f.endswith(".md") and f[:-3] != slug
+        ][:3]
+        if existing_slugs:
+            links_block = (
+                "\n\n**Related BreachModal Intelligence & Resources**\n\n"
+                + "\n".join(f"- [{s.replace('-', ' ').title()}](/blog/{s})" for s in existing_slugs)
+                + "\n- [BreachModal Platform & Containment](/platform)\n- [Request a Containment Walkthrough](/contact)"
+            )
+            fv = re.search(r"\n+\*\*FINAL VERDICT\*\*", body_content)
+            if fv:
+                body_content = body_content[: fv.start()] + links_block + body_content[fv.start() :]
+            else:
+                body_content = body_content + links_block
+
+    description = description[:160]
     category = determine_category(title, raw_content)
     
     read_time = get_read_time(raw_content)
@@ -518,6 +553,15 @@ def publish_to_nextjs(data: dict, slug: str, image_relative_path: str | None = N
                     print("Git push failed for BreachLawAgency. Content committed locally.")
             else:
                 print("No changes to commit in BreachLawAgency.")
+
+            # Deploy to Cloudflare Workers via OpenNext
+            if not dry_run and os.getenv("SKIP_DEPLOY") != "1":
+                try:
+                    print("Deploying BreachLawAgency to website (Cloudflare)...")
+                    subprocess.run(["npm", "run", "deploy"], cwd=nextjs_dir, check=True)
+                    print("Successfully deployed BreachLawAgency to website.")
+                except subprocess.CalledProcessError as e:
+                    print(f"Warning: Cloudflare deployment failed: {e}")
         except subprocess.CalledProcessError as e:
             print(f"Git operations failed for BreachLawAgency: {e}")
 
@@ -577,7 +621,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Automated Publishing System for BreachModal.com")
     parser.add_argument("topic", nargs="?", help="The cybersecurity topic to generate and publish (optional. If omitted, a topic will be auto-generated)")
     parser.add_argument("--dry-run", action="store_true", help="Generate files but do not run Git commit/push")
-    parser.add_argument("--model", default="gemini-3.1-pro-preview", choices=["gemini-3.1-pro-preview", "gemini-3.8-flash"], help="Gemini model to use")
+    parser.add_argument("--model", default="gemini-3.8-flash", choices=["gemini-3.1-pro-preview", "gemini-3.8-flash"], help="Gemini model to use")
     parser.add_argument("--skip-image", action="store_true", help="Skip hero image generation")
     parser.add_argument("--topic-only", action="store_true", help="Generate and print topic only, without publishing")
     args = parser.parse_args()

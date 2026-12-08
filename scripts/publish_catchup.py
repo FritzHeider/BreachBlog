@@ -38,26 +38,16 @@ CYBER_SAFETY_SETTINGS = [
 ]
 
 SCHEDULED_TOPICS = [
-    ("2026-10-24", "Active Exploitation of Kubernetes Ingress NGINX (CVE-2026-11492)"),
-    ("2026-10-25", "Critical Pre-Auth RCE in F5 BIG-IP Next Central Manager (CVE-2026-12884)"),
-    ("2026-10-26", "Active Zero-Day Exploitation in Apache Guacamole Gateway (CVE-2026-13550)"),
-    ("2026-10-27", "ShadowVanguard Campaign: Weaponizing OAuth App Impersonation in Microsoft 365"),
-    ("2026-10-28", "Zero-Click Remote Code Execution Flaw in Veeam Backup & Replication (CVE-2026-14191)"),
-    ("2026-10-29", "Storm-1289 Chaining Ivanti EPMM Flaws for Cloud Infrastructure Takeover"),
-    ("2026-10-30", "Active Exploitation of Zero-Day RCE in Palo Alto Cortex XDR Agents (CVE-2026-15024)"),
-    ("2026-10-31", "PhantomGhost Botnet Weaponizes Docker Engine API Misconfigurations for Hypervisor Escapes"),
-    ("2026-11-01", "Critical Authentication Bypass in HashiCorp Vault Clusters (CVE-2026-16302)"),
-    ("2026-11-02", "Voltzite Espionage Campaign Targeting US and NATO Power Grids via SCADA Zero-Days"),
-    ("2026-11-03", "Active Exploitation of AWS IAM Identity Center SAML Token Forgery (CVE-2026-17480)"),
-    ("2026-11-04", "SilverTerrier Redux: BEC Cartels Deploying Custom LLM-Engineered Audio Deepfakes"),
-    ("2026-11-05", "Active Zero-Day in VMware ESXi Hypervisor Allowing Direct VM-to-Host Escape (CVE-2026-18920)"),
-    ("2026-11-06", "PyPI Supply Chain Poisoning Attacks Deploying Multi-Stage Rust Stealers via Typo-Squatted Wheels"),
-    ("2026-11-07", "Critical Unauthenticated SQLi in ServiceNow Now Platform Core (CVE-2026-19251)"),
-    ("2026-11-08", "Active Exploitation of SonicWall SonicOS Zero-Day Buffer Overflow (CVE-2026-20412)"),
-    ("2026-11-09", "Agentic AI Worm EchoLocker Weaponizes Model Context Protocol Server Permissions"),
-    ("2026-11-10", "Active Zero-Day Exploitation of Fortinet FortiClient EMS Remote Code Execution (CVE-2026-21873)"),
-    ("2026-11-11", "Chained Zero-Day Exploitation in Cisco ASA and FTD AnyConnect SSL VPN (CVE-2026-22904)"),
-    ("2026-11-12", "Critical Remote Code Execution Vulnerability CVE-2026-119618 in Apache HTTP Server"),
+    ("2026-11-13", "Critical Remote Code Execution in Palo Alto Networks Expedition (CVE-2026-24155)"),
+    ("2026-11-14", "Active Exploitation of GitLab Pipeline Arbitrary File Read and RCE (CVE-2026-25890)"),
+    ("2026-11-15", "Zero-Click Postfix SMTP Smuggling and Header Injection Campaign in the Wild"),
+    ("2026-11-16", "Critical Pre-Auth RCE in Progress WhatsUp Gold Network Management (CVE-2026-26710)"),
+    ("2026-11-17", "Scatter Swine SIM-Swapping and Cloud Identity Provider Hijacking Campaign"),
+    ("2026-11-18", "Active Exploitation of Redis Cluster Command Execution via Deserialization (CVE-2026-27801)"),
+    ("2026-11-19", "State-Sponsored Exploitation of F5 BIG-IP Edge Client DLL Pre-Loading Zero-Day"),
+    ("2026-11-20", "Active Zero-Day in Microsoft Windows Pragmatic General Multicast RCE (CVE-2026-28950)"),
+    ("2026-11-21", "RansomHub Weaponization of EDR-Killer Drivers via BYOVD Attack Chains"),
+    ("2026-11-22", "Critical Unauthenticated Session Takeover in Okta Verify for Desktop (CVE-2026-30114)"),
 ]
 
 def slugify(text: str) -> str:
@@ -87,7 +77,8 @@ def fetch_grounding_context(topic: str, api_key: str) -> str:
     Provide a detailed factual summary of the vulnerability, threat actors, exploits, and mitigations based on the search results. Include specific details like affected versions and CVE numbers if available.
     """
     def _attempt():
-        response = client.models.generate_content(
+        chunks = []
+        for chunk in client.models.generate_content_stream(
             model='gemini-3.8-flash',
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -95,28 +86,20 @@ def fetch_grounding_context(topic: str, api_key: str) -> str:
                 safety_settings=CYBER_SAFETY_SETTINGS,
                 temperature=0.3,
             )
-        )
-        return response.text
+        ):
+            if chunk.text:
+                chunks.append(chunk.text)
+        return "".join(chunks)
 
     return _with_retries("grounding search", _attempt)
 
 def generate_content(topic: str, api_key: str) -> dict:
-    grounding_context = ""
-    try:
-        grounding_context = fetch_grounding_context(topic, api_key)
-    except Exception as e:
-        print(f"  Warning: Grounding search failed: {e}. Proceeding without search context.")
-
     client = genai.Client(api_key=api_key, http_options={'timeout': 300000.0})
 
-    def _attempt(use_grounding: bool = True):
-        ctx = grounding_context if (use_grounding and grounding_context) else ""
-        facts_block = f"\nCONCRETE FACTS AND RESEARCH FOUND FROM WEB SEARCH:\n{ctx}\n" if ctx else ""
-        prompt = f"""
-{USER_PROMPT_TEMPLATE.format(topic=topic)}
-{facts_block}
-"""
-        response = client.models.generate_content(
+    def _attempt():
+        prompt = USER_PROMPT_TEMPLATE.format(topic=topic)
+        chunks = []
+        for chunk in client.models.generate_content_stream(
             model='gemini-3.8-flash',
             contents=prompt,
             config=types.GenerateContentConfig(
@@ -124,26 +107,18 @@ def generate_content(topic: str, api_key: str) -> dict:
                 response_mime_type="application/json",
                 response_schema=ContentPack,
                 safety_settings=CYBER_SAFETY_SETTINGS,
+                max_output_tokens=16384,
                 temperature=0.7,
             ),
-        )
-        if getattr(response, 'parsed', None) is not None:
-            validated_data = response.parsed
-        elif getattr(response, 'text', None):
-            validated_data = ContentPack.model_validate_json(response.text)
-        elif response.candidates and response.candidates[0].content and response.candidates[0].content.parts:
-            text_to_parse = None
-            for part in response.candidates[0].content.parts:
-                if getattr(part, 'text', None):
-                    text_to_parse = part.text
-                    break
-            if text_to_parse:
-                validated_data = ContentPack.model_validate_json(text_to_parse)
-            else:
-                raise ValueError("No text found in candidate parts")
-        else:
-            raise ValueError(f"Empty or blocked Gemini response: {response}")
+        ):
+            if chunk.text:
+                chunks.append(chunk.text)
 
+        full_text = "".join(chunks)
+        if not full_text.strip():
+            raise ValueError("Empty response stream from Gemini")
+
+        validated_data = ContentPack.model_validate_json(full_text)
         if isinstance(validated_data, ContentPack):
             return validated_data.model_dump()
         return validated_data
@@ -151,10 +126,7 @@ def generate_content(topic: str, api_key: str) -> dict:
     last_error = None
     for attempt_num in range(1, GENERATE_MAX_ATTEMPTS + 1):
         try:
-            use_ctx = (attempt_num == 1 and bool(grounding_context))
-            if not use_ctx and grounding_context:
-                print("  Retrying without scraped web context to prevent filter false-positives...")
-            return _attempt(use_grounding=use_ctx)
+            return _attempt()
         except Exception as e:
             last_error = e
             print(f"[content pack generation] Attempt {attempt_num}/{GENERATE_MAX_ATTEMPTS} failed: {e}")
@@ -182,18 +154,22 @@ def generate_hero_image(hero_concept: str, slug: str, api_key: str, nextjs_dir: 
 
     client = genai.Client(api_key=api_key, http_options={'timeout': 180000.0})
     def _attempt():
-        response = client.models.generate_content(
-            model='gemini-2.5-flash-image',
-            contents=prompt,
-        )
-        image_bytes = None
-        for part in response.candidates[0].content.parts:
-            if part.inline_data:
-                image_bytes = part.inline_data.data
-                break
-        if not image_bytes:
-            raise ValueError("No inline image data returned by model")
-        return image_bytes
+        for m in ['gemini-3.1-flash-image', 'gemini-2.5-flash-image']:
+            try:
+                response = client.models.generate_content(
+                    model=m,
+                    contents=prompt,
+                )
+                image_bytes = None
+                for part in response.candidates[0].content.parts:
+                    if part.inline_data:
+                        image_bytes = part.inline_data.data
+                        break
+                if image_bytes:
+                    return image_bytes
+            except Exception as e:
+                print(f"  Hero image attempt with {m} failed: {e}")
+        raise ValueError("No inline image data returned by any image model")
 
     try:
         image_bytes = _with_retries("hero image generation", _attempt)
@@ -238,18 +214,22 @@ def generate_educational_images(educational_images: list, slug: str, api_key: st
         )
 
         def _attempt():
-            response = client.models.generate_content(
-                model='gemini-2.5-flash-image',
-                contents=prompt,
-            )
-            image_bytes = None
-            for part in response.candidates[0].content.parts:
-                if part.inline_data:
-                    image_bytes = part.inline_data.data
-                    break
-            if not image_bytes:
-                raise ValueError("No inline image data in response")
-            return image_bytes
+            for m in ['gemini-3.1-flash-image', 'gemini-2.5-flash-image']:
+                try:
+                    response = client.models.generate_content(
+                        model=m,
+                        contents=prompt,
+                    )
+                    image_bytes = None
+                    for part in response.candidates[0].content.parts:
+                        if part.inline_data:
+                            image_bytes = part.inline_data.data
+                            break
+                    if image_bytes:
+                        return image_bytes
+                except Exception as e:
+                    print(f"    Diagram attempt with {m} failed: {e}")
+            raise ValueError("No inline image data in response from any model")
 
         try:
             image_bytes = _with_retries(f"diagram {placeholder}", _attempt)
@@ -562,7 +542,7 @@ def publish_catchup(dry_run: bool = False, include_backfill: bool = False):
         # Insert into Next.js data.ts
         insert_post_into_data_ts(data, slug, target_date, image_path, nextjs_dir)
 
-    print("\n=== All 19 Posts Successfully Generated & Inserted ===")
+    print(f"\n=== All {total} Posts Successfully Generated & Inserted ===")
 
     if include_backfill:
         backfill_existing_diagrams(nextjs_dir, api_key)

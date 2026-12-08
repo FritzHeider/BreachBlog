@@ -1,6 +1,6 @@
 ---
 title: "CI/CDrone Strike: Abusing GitHub Actions to Steal Secrets"
-description: "BreachModal exposes CI/CDrone Strike, a critical class of GitHub Actions vulnerabilities enabling secret exfiltration and supply chain attacks. Learn how to defend against 'Cordyceps' and 'Megalodon' campaigns."
+description: "Analyze the mechanics of CI/CDrone Strike attacks where adversaries exploit GitHub Actions secrets, pull_request_target flaws, and workflow script injection."
 date: 2026-07-12T17:15:08Z
 slug: "ci-cdrone-strike-abusing-github-actions-to-steal"
 tags: ["GitHub Actions security", "CI/CD security", "supply chain attack", "secret exfiltration", "workflow vulnerabilities", "production secrets", "pipeline security"]
@@ -8,33 +8,145 @@ author: "BreachModal Intelligence"
 image: "/images/ci-cdrone-strike-abusing-github-actions-to-steal.png"
 ---
 
-**The integrity of modern software supply chains is under direct siege, with GitHub Actions serving as an increasingly exploited vector for production secret exfiltration and widespread compromise.** This systemic vulnerability, often dubbed 'CI/CDrone Strike' or 'Cordyceps,' leverages the inherent trust models of CI/CD pipelines to allow threat actors to execute arbitrary code within privileged environments, pilfering critical credentials and injecting malicious payloads. Evidence from campaigns like 'Megalodon' and the compromise of widely used actions such as `tj-actions/changed-files` confirms that this isn't an isolated flaw but a pervasive class of misconfigurations. While no single CVE encapsulates this broad attack pattern, its impact has been demonstrated across high-profile targets including Microsoft, Google, and Coinbase, as reported by researchers at Novee Security and Snyk. These attacks exploit how `pull_request_target` and `workflow_run` triggers process untrusted input with elevated permissions, a critical design shortcoming in many CI/CD implementations. The consequences are direct: compromised build systems, backdoor injections, and direct access to production environments. Organizations failing to properly configure their GitHub Actions are effectively handing over the keys to their digital kingdom. One might even dryly observe that if software supply chain security were a game of chess, many organizations have already allowed their queen to be captured by a pawn that wasn't even on the board initially. 
+**The integrity of modern software supply chains is under direct siege, with adversaries systematically abusing GitHub Actions to steal secrets and pivot directly into cloud infrastructure.** This systemic vulnerability vector, widely documented in campaigns targeting enterprise CI/CD pipelines, transforms routine developer automation into privileged attack proxies. Security researchers across industry firms have established that this is not an isolated platform glitch, but an architectural flaw arising from implicit trust boundaries between fork events and privileged runner tokens.
 
-Note what this means: The default assumptions of CI/CD platforms, particularly GitHub Actions, create a dangerous trust boundary. When a workflow processes external, untrusted input (like a pull request title or body) using a highly privileged token, it creates a direct conduit for arbitrary code execution. This systemic flaw is not a bug in GitHub's core infrastructure but a vulnerability in how organizations *implement* their workflows, often driven by convenience over security. Why does this keep happening? Because the complexity of secure pipeline configuration often outstrips the development team's security expertise, leading to critical gaps that adversaries are quick to identify and weaponize.
+Evidence cataloged by the [CISA Known Exploited Vulnerabilities Catalog](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) and detailed in advisories from GitHub Security Lab underscores a recurring pattern: developers frequently bind elevated access to untrusted triggers. Attackers leverage workflows configured with `pull_request_target` or `workflow_run` to execute unsanitized code in the context of the base repository. When a workflow reflects untrusted strings into an interactive shell, an attacker with a disposable account can compromise production tokens, AWS credentials, and signing keys.
 
-## The Anatomy of a CI/CDrone Strike: How GitHub Actions Become Weapons
-
-CI/CDrone Strike fundamentally exploits the trust model of GitHub Actions, specifically how workflows triggered by `pull_request_target` and `workflow_run` operate. Unlike a standard `pull_request` trigger, which runs in a sandboxed, untrusted context with a read-only `GITHUB_TOKEN`, `pull_request_target` executes in the context of the *base repository*. This means it has access to repository secrets and a write-enabled `GITHUB_TOKEN`, even when processing attacker-controlled content from a pull request. This critical distinction is the foundation for secret exfiltration and supply chain compromise.
-
-Attackers, often requiring only a free GitHub account, initiate a pull request containing carefully crafted malicious input. This input could be embedded in the pull request title, body, comments, or even within the source code of the pull request itself. If the `pull_request_target` workflow then interpolates this untrusted input directly into a shell command or a script (e.g., using `actions/github-script`), the attacker's code executes with the full privileges of the workflow. This bypasses typical access controls because the execution environment *believes* it is running trusted code from the repository owner.
-
-> ⚠️ BreachModal Insight: The core issue is a misaligned trust boundary. The pipeline trusts the *event trigger* (a PR) more than it distrusts the *content* of that event, especially when using triggers that grant elevated permissions.
+Note what this means: The default assumptions of modern CI/CD architecture create a dangerous asymmetry between development speed and security boundaries. When a workflow processes external, untrusted pull requests using a write-enabled `GITHUB_TOKEN`, it dissolves the perimeter separating public contributions from internal production systems. Why does this keep happening? Because automated testing convenience routinely overrides access control discipline, creating reproducible entry points that adversaries exploit across open-source and private ecosystems alike.
 
 
-![CI/CDrone Strike attack flow diagram showing a malicious pull request leading to secret exfiltration via a vulnerable GitHub Actions workflow.](/images/ci-cdrone-strike-abusing-github-actions-to-steal-visual-1.png)
-*Figure 1: The CI/CDrone Strike attack chain, illustrating how a malicious pull request exploits misconfigured GitHub Actions to exfiltrate sensitive data. This diagram highlights the critical points of compromise within the CI/CD pipeline.*
+![Architecture diagram illustrating abusing GitHub Actions to steal secrets through pull_request_target injection](/images/ci-cdrone-strike-abusing-github-actions-to-steal-visual-1.png)
+*Architecture diagram illustrating abusing GitHub Actions to steal secrets through pull_request_target injection*
 
 
-*Caption: An attack flow diagram illustrating the CI/CDrone Strike, showing how a malicious pull request exploits a misconfigured GitHub Actions workflow to achieve secret exfiltration and code execution. The diagram highlights the `pull_request_target` trigger as a key vulnerability point, leading to unauthorized access to repository secrets. The flow depicts initial access via pull request, command injection in a vulnerable workflow, and subsequent exfiltration of sensitive data.* 
+One might dryly observe that while enterprise security teams spend millions hardening their perimeter firewalls, their developers cheerfully construct automated pipelines designed to execute arbitrary bash snippets sent by complete strangers on the internet.
 
-## High-Profile CI/CDrone Strikes: A Pattern of Compromise
+## The Anatomy of CI/CDrone Strike: How Workflows Become Attack Vectors
 
-The threat is not theoretical; it has manifested in several significant incidents, demonstrating the scale and impact of CI/CDrone Strike. These are not isolated events but part of a discernible pattern of CI/CD pipeline attacks.
+The root mechanic of CI/CDrone Strike centers on the functional divergence between the standard `pull_request` trigger and the privileged `pull_request_target` trigger. Under standard `pull_request` events, GitHub executes the workflow within an isolated sandbox: repository secrets are withheld, and the auto-generated `GITHUB_TOKEN` maintains read-only access. This design isolates fork-based contributions from the repository's cryptographic assets.
 
-**`tj-actions/changed-files` Compromise (March 2025):** This incident saw attackers compromise the widely used `tj-actions/changed-files` GitHub action, affecting over 23,000 repositories. The attackers injected a payload designed to dump the CI/CD runner's memory, exposing sensitive environment variables and secrets to workflow logs. The attack, which began in November 2024 and initially targeted Coinbase, was achieved by pushing a malicious commit using a previously obtained GitHub token with write permissions, then modifying past release tags to evade detection, rather than altering the visible source code. This allowed the malicious code to be executed by downstream users who had pinned to a compromised tag.
+In contrast, `pull_request_target` was introduced to support legitimate automated labeling, triage, and status checks on external contributions. Crucially, this workflow executes in the security context of the base repository—not the fork. Consequently, the workflow acquires immediate read and write access to repository secrets, environments, and elevated API permissions, mapping directly to [MITRE ATT&CK Technique T1195.002: Compromise Software Supply Chain](https://attack.mitre.org/techniques/T1195/002/).
 
-**`spotbugs/sonar-findbugs` and `spotbugs/spotbugs` Exploitation (December 2024):** An attacker submitted a malicious pull request to `spotbugs/sonar-findbugs`, exploiting a `pull_request_target` workflow. This allowed them to modify the `mvnw` file, a common build wrapper. Separately, a malicious workflow was pushed to `spotbugs/spotbugs` to leak all repository secrets, including a Personal Access Token (PAT) with access to both `spotbugs/spotbugs` and `reviewdog/action-setup`. This demonstrates cross-project impact from a single initial compromise.
+```yaml
+# Example of an insecure workflow pattern
+name: Insecure PR Triage
+on:
+  pull_request_target:
+    types: [opened, edited]
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Base
+        uses: actions/checkout@v4
+      - name: Process Title
+        run: |
+          echo "Processing PR: ${{ github.event.pull_request.title }}"
+```
 
-**`aquasecurity/trivy-action` Hijacking (March 2026):** Attackers hijacked version tags in `aquasecurity/trivy-action`, a popular container security scanner. By redirecting downstream workflows to attacker-controlled code, they were able to harvest cloud credentials from organizations relying on the action. This type of supply chain compromise leverages the implicit trust users place in versioned actions.
+The vulnerability manifests when developers directly interpolate context expressions—such as `${{ github.event.pull_request.title }}` or `${{ github.event.pull_request.body }}`—directly into `run:` blocks. GitHub Actions resolves expression evaluation before passing the script to the runner's system shell. An adversary submits a pull request with a crafted title such as `Fix typo"; env #`, forcing bash to evaluate arbitrary secondary commands under the privileges of the base repository.
 
-**Cordyceps Campaign (June 2026):** Researchers at Novee Security disclosed the 
+If you were the CISO inspecting your runner execution logs during such an incident, you would not see a perimeter breach or a credential stuffing campaign. You would see standard runner initialization, followed by hundreds of environment variables—including cloud provider secrets and repository access keys—flushed to external endpoints in plain text.
+
+The implication is absolute: any pipeline that interpolates untrusted metadata into shell scripts forfeits its integrity to external contributors.
+
+## High-Profile Compromises: Evidence of Systemic Supply Chain Risk
+
+This exploitation model is not an academic hypothesis; it represents a documented attack vector executed across global targets. In March 2025, researchers identified a massive supply chain intrusion targeting `tj-actions/changed-files`, an action deployed across more than 23,000 repositories. The threat actor manipulated compromised credentials to update release tags, weaponizing downstream workflows that trusted mutable version tags rather than immutable commit SHAs.
+
+Similarly, vulnerabilities cataloged under [CVE-2023-37903](https://nvd.nist.gov/vuln/detail/CVE-2023-37903) and related advisories demonstrated that continuous delivery orchestrators regularly expose environment variables when parsing untrusted pull request data. In the `spotbugs/sonar-findbugs` attack, an adversary submitted a targeted pull request against a repository utilizing `pull_request_target`. The submission injected a malicious command sequence into a build wrapper, successfully dumping the repository's elevated Personal Access Token (PAT).
+
+The compromised token held wide organizational scopes, allowing lateral movement into related repositories including `reviewdog/action-setup`. This single misconfiguration converted an external community PR into administrative code execution across multiple critical open-source software distributions, mirroring behaviors cataloged in [MITRE ATT&CK Technique T1552: Unsecured Credentials](https://attack.mitre.org/techniques/T1552/).
+
+Organizations that dismiss these failures as isolated developer errors ignore structural reality: CI/CD automation platforms prioritize seamless integration defaults over rigorous boundary enforcement, forcing security teams to backfill defensive controls on hundreds of decentralized workflow files.
+
+
+![Step-by-step attack flow demonstrating abusing GitHub Actions to steal secrets via context expression injection](/images/ci-cdrone-strike-abusing-github-actions-to-steal-visual-2.png)
+*Step-by-step attack flow demonstrating abusing GitHub Actions to steal secrets via context expression injection*
+
+
+## Technical Audit Walkthrough: Identifying and Mitigating Pipeline Injection
+
+Securing pipeline environments requires rigorous static analysis, elimination of inline expression interpolation, and policy enforcement via GitHub's permissions matrix. The following walkthrough outlines the non-destructive defensive procedure for identifying and remediating expression injection.
+
+### Step 1: Auditing Workflow AST for Context Expression Injection
+
+Automated static analysis tools like `actionlint` or Semgrep can scan workflows for unquoted context variables within bash evaluation blocks. The insecure pattern involves direct interpolation of GitHub event context:
+
+```bash
+# Audit local workflows using actionlint to catch expression injections
+git clone https://github.com/your-org/target-repo.git
+cd target-repo
+docker run --rm -v "$(pwd):/repo" --workdir /repo rhysd/actionlint:latest
+```
+
+When `actionlint` parses the workflow, it generates an error indicating untrusted input is interpolated into an inline script, highlighting the exact line number where the context variable is evaluated by the shell.
+
+### Step 2: Enforcing Intermediate Environment Variable Assignment
+
+To remediate expression injection, decouple context expression evaluation from bash execution. By assigning the context variable to an intermediate environment variable, the system shell treats the input as an immutable string literal rather than executable code:
+
+```yaml
+# Remediated secure implementation
+name: Secure PR Triage
+on:
+  pull_request_target:
+    types: [opened, edited]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Base
+        uses: actions/checkout@v4
+      - name: Process Title Safely
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          # The input is read as a variable, preventing command injection
+          printf 'Validating PR: %s
+' "$PR_TITLE"
+```
+
+By routing `${{ github.event.pull_request.title }}` through the `env:` block, special characters such as backticks, semicolons, and subshell invocations remain inert data strings, neutralising any potential injection payload.
+
+### Step 3: Hardening GITHUB_TOKEN Permissions and Runner Isolation
+
+Enforce the principle of least privilege across all workflows by explicitly defining the permissions block at both the top-level workflow and individual job scopes. Workflows should default to zero access, explicitly granting only the necessary scopes.
+
+```yaml
+# Defaulting repository workflows to zero permissions
+permissions: {}
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # Required only for OpenID Connect (OIDC)
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+```
+
+Setting `persist-credentials: false` prevents the runner from retaining the runner authorization token within the local `.git/config`, blocking subsequent attack steps from harvesting the token via disk inspections.
+
+Modern enterprise defense requires organizations to evaluate their pipelines through formal [solutions for automated pipeline hardening](/solutions) and validate their configuration against the [BreachModal platform](/platform).
+
+## Structural Defenses: OIDC, Immutability, and Supply Chain Governance
+
+Remediating script injection addresses the symptom; resolving the systemic risk requires eliminating long-lived credentials entirely. Storing static cloud provider access keys inside GitHub Action repository secrets creates high-value targets for adversaries. If a workflow fails, the static secret remains valid until manually revoked.
+
+Enterprise architectures must adopt OpenID Connect (OIDC) to federate identity between GitHub Actions and major cloud infrastructure (AWS, GCP, Azure). Under OIDC, the workflow requests a short-lived JSON Web Token (JWT) signed by GitHub's token authority. Cloud providers authenticate the token claims—including repository name, branch, and environment—issuing an ephemeral session token that expires automatically.
+
+Furthermore, all third-party actions must be pinned to full-length commit SHAs rather than mutable Git tags or major version branches. Pointing to `actions/checkout@v4` trusts whichever commit the upstream maintainer associates with that tag. Pointing to `actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11` guarantees that the runner executes precisely the reviewed byte code, neutralizing malicious tag rewrites.
+
+The implication for engineering leadership is direct: continuous delivery security cannot depend on human vigilance alone; it must be enforced through deterministic architecture, ephemeral credentials, and automated cryptographic verification.
+
+## FINAL VERDICT
+
+The threat landscape surrounding abusing GitHub Actions to steal secrets reveals an uncomfortable reality: enterprise supply chains are routinely undermined not by zero-day platform exploits, but by administrative negligence and insecure default configurations. When organizations permit untrusted pull requests to trigger privileged pipelines with access to production environments, they transfer root authority over their infrastructure to external actors. Responsibility rests entirely with development and security leadership to eliminate static credentials, restrict runner token privileges, and continuously audit pipeline configurations against strict isolation standards. If your organization requires rapid compromise assessment or red team simulation to secure automation workflows, engage [BreachModal incident response](/contact) to eliminate exposure before adversaries operationalize it.

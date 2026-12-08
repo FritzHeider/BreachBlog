@@ -1,0 +1,13 @@
+.gcloudignore
+.git
+.gitignore
+.venv
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.env
+.env.*
+node_modules/
+.DS_Store

@@ -4,6 +4,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 # Target directory
 PROJECT_DIR="/Users/drop/breachblog"
+NEXTJS_DIR="${NEXTJS_DIR:-/Users/drop/BreachLawAgency}"
 cd "$PROJECT_DIR" || exit 1
 
 LOCK_FILE="$PROJECT_DIR/.cron_running.lock"
@@ -20,37 +21,15 @@ fi
 touch "$LOCK_FILE"
 trap "rm -f '$LOCK_FILE'" EXIT
 
-# Check start delay
-START_FILE="$PROJECT_DIR/.cron_start_time"
-
-if [ ! -f "$START_FILE" ]; then
-    # If the start time file doesn't exist, initialize it to the current time
-    date +%s > "$START_FILE"
-    echo "$(date): Cron script initialized. Waiting 24 hours to run the first publication." >> "$PROJECT_DIR/cron_run.log"
+# Check if today's post is already published in BreachLawAgency
+TODAY=$(date -u +%Y-%m-%d)
+if grep -q "date: \"$TODAY\"" "$NEXTJS_DIR/src/app/blog/data.ts" 2>/dev/null; then
+    echo "$(date): Daily threat intelligence post for $TODAY already published. Exiting cleanly." >> "$PROJECT_DIR/cron_run.log"
     exit 0
 fi
-
-START_TIME=$(cat "$START_FILE")
-CURRENT_TIME=$(date +%s)
-
-# Use 23 hours (82800 seconds) so that a 12-hour cron schedule running ~24h after previous run doesn't miss the window due to a few minutes of runtime drift
-DELAY=82800
-ELAPSED=$((CURRENT_TIME - START_TIME))
-
-if [ "$ELAPSED" -lt "$DELAY" ]; then
-    REMAINING=$((86400 - ELAPSED))
-    if [ "$REMAINING" -lt 0 ]; then REMAINING=0; fi
-    HOURS_REMAINING=$((REMAINING / 3600))
-    MINS_REMAINING=$(( (REMAINING % 3600) / 60 ))
-    echo "$(date): Delay active. ${HOURS_REMAINING}h ${MINS_REMAINING}m remaining before next run." >> "$PROJECT_DIR/cron_run.log"
-    exit 0
-fi
-
-# Record start timestamp before execution so task duration does not drift the schedule
-EXEC_START_TIME=$(date +%s)
 
 # Run the python script
-echo "$(date): Executing automated trending topic publication..." >> "$PROJECT_DIR/cron_run.log"
+echo "$(date): Executing automated trending topic publication for $TODAY..." >> "$PROJECT_DIR/cron_run.log"
 if ! command -v git-lfs &> /dev/null; then
     echo "$(date): Warning: git-lfs is not installed. Large file pushes may fail." >> "$PROJECT_DIR/cron_run.log"
 fi
@@ -60,13 +39,18 @@ EXIT_CODE=$?
 echo "$(date): Execution finished with exit code ${EXIT_CODE}." >> "$PROJECT_DIR/cron_run.log"
 
 if [ "$EXIT_CODE" -eq 0 ]; then
-    # Success: set start time to when execution began for the next 24 hour interval.
-    echo "$EXEC_START_TIME" > "$START_FILE"
+    echo "$(date): Auto-publish succeeded for $TODAY." >> "$PROJECT_DIR/cron_run.log"
+    # Ensure BreachLawAgency is deployed to Cloudflare
+    if [ -d "$NEXTJS_DIR" ]; then
+        echo "$(date): Verifying Cloudflare website deployment..." >> "$PROJECT_DIR/cron_run.log"
+        (cd "$NEXTJS_DIR" && npm run deploy >> "$PROJECT_DIR/cron_run.log" 2>&1)
+        DEPLOY_EXIT=$?
+        if [ "$DEPLOY_EXIT" -eq 0 ]; then
+            echo "$(date): Website successfully deployed to Cloudflare!" >> "$PROJECT_DIR/cron_run.log"
+        else
+            echo "$(date): Warning: Cloudflare deploy exited with code $DEPLOY_EXIT" >> "$PROJECT_DIR/cron_run.log"
+        fi
+    fi
 else
-    # Failure: don't burn the whole window. Back the clock off so the next
-    # cron tick (12h cadence) retries instead of waiting another full day.
-    echo "$(date): Run failed. Will retry on the next cron tick." >> "$PROJECT_DIR/cron_run.log"
-    echo $(( $(date +%s) - DELAY )) > "$START_FILE"
+    echo "$(date): Run failed. Will retry on the next scheduled run." >> "$PROJECT_DIR/cron_run.log"
 fi
-
-

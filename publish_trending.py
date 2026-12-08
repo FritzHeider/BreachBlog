@@ -4,7 +4,7 @@ import argparse
 from google import genai
 from google.genai import types
 from dotenv import load_dotenv
-from publish import publish
+from publish import publish, generate_daily_topic
 
 load_dotenv()
 
@@ -24,7 +24,7 @@ def fetch_trending_topic() -> str:
         
     client = genai.Client(
         api_key=api_key,
-        http_options={'timeout': 300000.0}
+        http_options={'timeout': 60000.0}
     )
     
     prompt = """
@@ -34,19 +34,24 @@ def fetch_trending_topic() -> str:
     Do not add markdown formatting, quotes, or conversational preamble.
     """
     
-    print("Searching for trending cybersecurity topics...")
-    response = client.models.generate_content(
-        model='gemini-3.8-flash',
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            tools=[types.Tool(google_search=types.GoogleSearch())],
-            safety_settings=CYBER_SAFETY_SETTINGS,
-            temperature=0.7,
+    try:
+        print("Searching for trending cybersecurity topics...")
+        response = client.models.generate_content(
+            model='gemini-3.8-flash',
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                tools=[types.Tool(google_search=types.GoogleSearch())],
+                safety_settings=CYBER_SAFETY_SETTINGS,
+                temperature=0.7,
+            )
         )
-    )
-    
-    topic = response.text.strip().strip('"').strip("'")
-    return topic
+        topic = response.text.strip().strip('"').strip("'")
+        if topic:
+            return topic
+    except Exception as e:
+        print(f"Warning: Search grounding topic fetch failed ({e}). Falling back to dynamic daily topic generation...")
+
+    return generate_daily_topic(model='gemini-3.8-flash')
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Find a trending cybersecurity topic and publish content for it")

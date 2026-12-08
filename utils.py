@@ -10,13 +10,25 @@ WORDS_PER_MINUTE = 250
 def translate_markdown_to_nextjs_body(markdown_content: str) -> str:
     lines = markdown_content.split("\n")
     translated_lines = []
+    in_code_block = False
     for line in lines:
         stripped = line.strip()
-        # Match a markdown heading, e.g., "# Heading", "## Heading", "### Heading"
+        if stripped.startswith("```"):
+            in_code_block = not in_code_block
+            translated_lines.append(line)
+            continue
+        if in_code_block:
+            translated_lines.append(line)
+            continue
+        # Match a markdown heading outside fenced code blocks
         match = re.match(r'^(#+)\s+(.+)$', stripped)
         if match:
-            heading_text = match.group(2).strip()
-            translated_lines.append(f"**{heading_text}**")
+            level = len(match.group(1))
+            heading_text = match.group(2).strip().strip("*")
+            if level <= 2:
+                translated_lines.append(f"**{heading_text}**")
+            else:
+                translated_lines.append(f"### {heading_text}")
         else:
             translated_lines.append(line)
     return "\n".join(translated_lines)

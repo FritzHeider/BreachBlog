@@ -28,7 +28,7 @@ class EducationalImage(BaseModel):
 
 class ArticleConfig(BaseModel):
     title: str = Field(description="Article H1 Title")
-    content: str = Field(description="The full markdown content of the article (1,800–2,400 words). Structure: (1) Bold opening claim sentence. (2) Actor/evidence paragraph with CVE numbers, affected versions, named actors. (3) Systemic reframe paragraph starting 'Note what this means:'. (4) Body H2 sections with exact quantification and one dry/witty observation per article. Use BreachModal callouts (> ⚠️ BreachModal Insight:, > 🧩 Tactical Note:, > 🧠 CISO Brief:). Include [Visual Graphic 1], [Visual Graphic 2] placeholders in relevant sections — these will be replaced with generated images. Include inline hyperlinks to authoritative sources (NVD CVE records, CISA advisories, MITRE ATT&CK) naturally embedded in sentences, not as footnotes. Include a '## Proof of Concept' section with numbered walkthrough and fenced code blocks. Conclude with ## FINAL VERDICT plus a CTA linking to BreachModal services.")
+    content: str = Field(description="The full markdown content of the article (1,800–2,400 words). Structure: (1) Bold opening claim sentence. (2) Actor/evidence paragraph with CVE numbers, affected versions, named actors. (3) Systemic reframe paragraph starting 'Note what this means:'. (4) Body H2 sections with exact quantification and one dry/witty observation per article. Use BreachModal callouts (> ⚠️ BreachModal Insight:, > 🧩 Tactical Note:, > 🧠 CISO Brief:). Place [Visual Graphic 1: <descriptive SEO alt text>], [Visual Graphic 2: <descriptive SEO alt text>] on their own standalone blank-line-separated lines in relevant sections — these will be replaced with generated diagrams. Include inline hyperlinks to authoritative external sources (NVD CVE records, CISA advisories, MITRE ATT&CK) naturally embedded in sentences, not as footnotes, plus internal links to BreachModal pages (/solutions, /platform, /ai-security, /compliance, /risk-quiz, /email-auth-audit, /contact). Include a '## Proof of Concept' section with numbered walkthrough and fenced code blocks. Conclude with ## FINAL VERDICT plus a CTA linking to [BreachModal](/contact).")
 
 class IntentMapping(BaseModel):
     query_intent: str = Field(description="Query Intent")
@@ -114,7 +114,8 @@ SEO REQUIREMENTS:
   * Vendor security bulletins and Tier-1 research reports
 - Use long-tail keyword variants naturally 2-3 times each — not stuffed.
 - Every image must have descriptive alt text containing the primary keyword.
-- Internal linking: where relevant, reference other BreachModal post topics using anchor text (these will be converted to real links by the CMS).
+- Internal linking: include contextual internal links to relevant BreachModal pages (e.g., `/solutions`, `/platform`, `/ai-security`, `/compliance`, `/risk-quiz`, `/email-auth-audit`, `/case-studies`, `/contact`) and related advisories (`/blog/<slug>` where known).
+- Output clean multi-line Markdown with real line breaks (never single-line escaped `\n`), closed fenced code blocks, and a complete `## FINAL VERDICT` closing paragraph.
 
 VISUAL CONTENT REQUIREMENTS:
 - Place [Visual Graphic 1] after the intro section (attack overview or anatomy diagram).
@@ -136,4 +137,5 @@ USER_PROMPT_TEMPLATE = """
 TOPIC: {topic}
 
 Generate the BreachModal Content Intelligence Pack for the above topic following the JSON structure provided in the system instructions.
+Frame the Proof of Concept section strictly as a non-destructive defensive verification, audit command sequence, and laboratory detection procedure (using benign audit commands like id or whoami, curl version checks, or configuration inspection) to ensure safe security telemetry and compliance.
 """
