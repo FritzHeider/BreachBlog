@@ -13,7 +13,6 @@ from utils import (
     git_push,
     get_nextjs_dir,
     get_read_time,
-    WORDS_PER_MINUTE,
 )
 
 

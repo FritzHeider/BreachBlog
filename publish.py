@@ -16,7 +16,6 @@ from utils import (
     git_push,
     get_nextjs_dir,
     get_read_time,
-    WORDS_PER_MINUTE,
 )
 
 load_dotenv()
@@ -393,14 +392,12 @@ def publish(topic: str, model: str = 'gemini-3.8-flash', dry_run: bool = False, 
         try:
             print("Committing and pushing to trigger Cloudflare Pages deployment...")
             files_to_add = [filepath, social_filepath]
-            if image_path:
-                local_image_path = os.path.join("static", image_path.lstrip("/"))
-                if os.path.exists(local_image_path):
-                    files_to_add.append(local_image_path)
-            for rel_path, _, _ in edu_image_map.values():
-                local_edu_path = os.path.join("static", rel_path.lstrip("/"))
-                if os.path.exists(local_edu_path):
-                    files_to_add.append(local_edu_path)
+            # Remove local static/images copies after they have been copied to BreachLawAgency
+            for rel_p in [image_path] + [rp for rp, _, _ in edu_image_map.values()]:
+                if rel_p:
+                    local_p = os.path.join("static", rel_p.lstrip("/"))
+                    if os.path.exists(local_p):
+                        os.remove(local_p)
             subprocess.run(["git", "add"] + files_to_add, check=True)
 
             status = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
